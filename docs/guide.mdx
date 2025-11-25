@@ -1,0 +1,346 @@
+---
+title: "@rustybytes/cf-seed — Cloudflare Env Seeder CLI"
+author: Ibrahim John
+date: 2025-11-22
+status: Draft
+packageName: "@rustybytes/cf-seed"
+cliCommand: "cf-seed"
+---
+
+# @rustybytes/cf-seed
+
+One-command local environment seeding for Cloudflare Workers.
+
+`cf-seed` reads your `wrangler.toml`, selects a live environment (seed/staging/prod), exports its data (D1, KV, optional R2), sanitizes if configured, and seeds your **local Miniflare/Wrangler state** — without touching the source environment.
+
+> **Goal:** new devs run one command and have a prod-like local environment safely.
+
+---
+
+## Features
+
+- ✅ **Single command bootstrap** — Get up and running with one command
+- ✅ **Multi-environment support** — Seed from seed, staging, or production environments
+- ✅ **D1 Database support** — Export and seed SQLite databases
+- ✅ **KV Namespace support** — Export and seed key-value stores
+- ✅ **R2 Bucket support** — Optional object storage seeding
+- ✅ **Data sanitization** — Configure sensitive data masking before seeding
+- ✅ **Safe operations** — Read-only exports, never modifies source environments
+- ✅ **Local-first** — Seeds directly into Miniflare/Wrangler local state
+
+---
+
+## Installation
+
+### Global Installation
+
+```bash
+npm install -g @rustybytes/cf-seed
+```
+
+### Using npx (Recommended)
+
+No installation needed — use directly:
+
+```bash
+npx @rustybytes/cf-seed init --from=seed
+```
+
+---
+
+## Quick Start
+
+1. **Navigate to your Cloudflare Workers project** (must have `wrangler.toml`):
+
+```bash
+cd your-workers-project
+```
+
+2. **Run the seeder**:
+
+```bash
+npx @rustybytes/cf-seed init --from=seed
+```
+
+3. **Start your local dev server**:
+
+```bash
+npm run dev
+# or
+wrangler dev
+```
+
+Your local environment now mirrors the selected remote environment!
+
+---
+
+## Usage
+
+### Basic Command
+
+```bash
+cf-seed init --from=<environment>
+```
+
+### Available Environments
+
+- `seed` — Development/seed environment
+- `staging` — Staging environment
+- `prod` — Production environment (use with caution)
+
+### Command Options
+
+```bash
+cf-seed init [options]
+
+Options:
+  --from <env>        Source environment (seed|staging|prod) [required]
+  --config <path>     Path to wrangler.toml (default: ./wrangler.toml)
+  --output <path>     Output directory for exported data (default: ./.cf-seed)
+  --sanitize          Enable data sanitization (requires config)
+  --skip-r2           Skip R2 bucket export
+  --skip-kv           Skip KV namespace export
+  --skip-d1           Skip D1 database export
+  --dry-run           Show what would be exported without executing
+  --help              Show help message
+  --version           Show version number
+```
+
+### Examples
+
+**Seed from staging environment:**
+
+```bash
+npx @rustybytes/cf-seed init --from=staging
+```
+
+**Seed with data sanitization:**
+
+```bash
+npx @rustybytes/cf-seed init --from=seed --sanitize
+```
+
+**Seed only D1 databases (skip KV and R2):**
+
+```bash
+npx @rustybytes/cf-seed init --from=seed --skip-kv --skip-r2
+```
+
+**Dry run to preview:**
+
+```bash
+npx @rustybytes/cf-seed init --from=prod --dry-run
+```
+
+---
+
+## Configuration
+
+### wrangler.toml
+
+`cf-seed` automatically reads your `wrangler.toml` to discover:
+
+- D1 database bindings
+- KV namespace bindings
+- R2 bucket bindings
+- Environment-specific configurations
+
+Example `wrangler.toml`:
+
+```toml
+name = "my-worker"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "my-database"
+database_id = "abc123..."
+
+[[kv_namespaces]]
+binding = "MY_KV"
+id = "def456..."
+
+[[r2_buckets]]
+binding = "MY_BUCKET"
+bucket_name = "my-bucket"
+
+[env.seed]
+name = "my-worker-seed"
+
+[env.staging]
+name = "my-worker-staging"
+
+[env.production]
+name = "my-worker-production"
+```
+
+### Data Sanitization
+
+Create a `.cf-seed.config.js` file in your project root to configure data sanitization:
+
+```javascript
+export default {
+  sanitize: {
+    // Sanitize D1 tables
+    d1: {
+      'users': {
+        // Mask email addresses
+        email: (value) => value?.replace(/@.*/, '@example.com'),
+        // Hash passwords
+        password: () => 'hashed_password_placeholder',
+        // Remove sensitive fields
+        api_key: () => null,
+      },
+      'sessions': {
+        // Clear all session tokens
+        token: () => null,
+      },
+    },
+    // Sanitize KV keys
+    kv: {
+      // Remove sensitive KV entries
+      exclude: ['secret-key', 'api-tokens/*'],
+      // Transform values
+      transform: {
+        'user-data/*': (value) => {
+          const data = JSON.parse(value);
+          data.email = data.email?.replace(/@.*/, '@example.com');
+          return JSON.stringify(data);
+        },
+      },
+    },
+    // Sanitize R2 objects
+    r2: {
+      // Skip certain buckets
+      exclude: ['private-uploads'],
+      // Transform object keys
+      keyTransform: (key) => key.replace(/sensitive-/, 'sanitized-'),
+    },
+  },
+};
+```
+
+---
+
+## How It Works
+
+1. **Read Configuration**: Parses `wrangler.toml` to discover bindings and environments
+2. **Authenticate**: Uses your Cloudflare API credentials (from `wrangler login` or environment variables)
+3. **Export Data**: 
+   - D1: Exports SQLite database files
+   - KV: Exports key-value pairs
+   - R2: Downloads object files (if enabled)
+4. **Sanitize** (optional): Applies sanitization rules if configured
+5. **Seed Local**: Writes data to local Miniflare/Wrangler state directories
+6. **Cleanup**: Optionally removes temporary export files
+
+---
+
+## Authentication
+
+`cf-seed` uses the same authentication as Wrangler:
+
+1. **Via Wrangler Login** (Recommended):
+   ```bash
+   npx wrangler login
+   ```
+
+2. **Via Environment Variables**:
+   ```bash
+   export CLOUDFLARE_API_TOKEN="your-api-token"
+   export CLOUDFLARE_ACCOUNT_ID="your-account-id"
+   ```
+
+3. **Via wrangler.toml**:
+   ```toml
+   account_id = "your-account-id"
+   ```
+
+---
+
+## Output Structure
+
+After running `cf-seed init`, your project will have:
+
+```
+your-project/
+├── .cf-seed/              # Exported data (gitignored by default)
+│   ├── d1/
+│   │   └── my-database.db
+│   ├── kv/
+│   │   └── MY_KV.json
+│   └── r2/
+│       └── MY_BUCKET/
+├── .wrangler/             # Local Miniflare state (auto-populated)
+│   └── state/
+│       ├── v3/
+│       │   └── d1/
+│       │       └── miniflare-D1DatabaseObject/
+│       └── ...
+└── wrangler.toml
+```
+
+---
+
+## Troubleshooting
+
+### Error: "No wrangler.toml found"
+
+Make sure you're running the command from your Cloudflare Workers project root directory.
+
+### Error: "Authentication failed"
+
+Run `npx wrangler login` or set `CLOUDFLARE_API_TOKEN` environment variable.
+
+### Error: "Environment not found"
+
+Check that the environment exists in your `wrangler.toml` under `[env.<name>]`.
+
+### Local data not updating
+
+- Stop your dev server (`wrangler dev`)
+- Delete `.wrangler/state/` directory
+- Re-run `cf-seed init`
+- Restart your dev server
+
+### Large database exports timing out
+
+Use `--skip-r2` or `--skip-kv` to reduce export size, or increase timeout in configuration.
+
+---
+
+## Best Practices
+
+1. **Use seed/staging for local development** — Avoid seeding from production when possible
+2. **Enable sanitization** — Always sanitize sensitive data before seeding
+3. **Add `.cf-seed/` to `.gitignore`** — Exported data should not be committed
+4. **Document your sanitization rules** — Keep `.cf-seed.config.js` documented for your team
+5. **Regular updates** — Re-seed periodically to keep local data fresh
+6. **Dry run first** — Use `--dry-run` to preview changes before executing
+
+---
+
+## Security Considerations
+
+- ⚠️ **Never commit exported data** — Add `.cf-seed/` to `.gitignore`
+- ⚠️ **Sanitize sensitive data** — Always use `--sanitize` or configure sanitization rules
+- ⚠️ **Protect API tokens** — Never commit `wrangler.toml` with API tokens
+- ⚠️ **Review sanitization rules** — Ensure all sensitive fields are properly masked
+
+---
+
+## Contributing
+
+Found a bug or have a feature request? Please open an issue on GitHub.
+
+---
+
+## License
+
+MIT
+
+---
+
+## Related Tools
+
+- [Wrangler](https://developers.cloudflare.com/workers/wrangler/) — Cloudflare Workers CLI
+- [Miniflare](https://miniflare.dev/) — Local Cloudflare Workers runtime
